@@ -4,6 +4,7 @@ import {
   addDepositType,
   updateDepositType,
   deleteDepositType,
+  upsertDepositTypes,
   getMemberDeposits,
   ensureMandatoryDepositsAndEnroll,
   getMemberDepositBills,
@@ -11,6 +12,7 @@ import {
   getMonthlyDepositCommitments
 } from './depositManagementService';
 import { supabase } from '../lib/supabaseClient';
+import * as savingsRateService from './savingsRateService';
 
 vi.mock('../lib/supabaseClient', () => {
   return {
@@ -110,6 +112,119 @@ describe('depositManagementService', () => {
 
       await expect(deleteDepositType('dt-1')).resolves.not.toThrow();
       expect(mockDelete).toHaveBeenCalled();
+    });
+  });
+
+  describe('upsertDepositTypes', () => {
+    it('harus menormalkan code, memanggil upsert dengan onConflict: code, menghitung created/updated, dan menyegarkan tier cache', async () => {
+      const clearSpy = vi.spyOn(savingsRateService, 'clearTierCache');
+      const mockSelectExisting = vi.fn().mockResolvedValue({
+        data: [{ code: 'SW' }, { code: 'sp' }],
+        error: null,
+      });
+      const savedData = [
+        { id: 'dt-sw', code: 'SW', name: 'Simpanan Wajib Baru', frequency_type: 'monthly', default_amount: 100000, can_be_withdrawn: false, is_active: true },
+        { id: 'dt-new', code: 'SUKARELA', name: 'Simpanan Sukarela', frequency_type: 'voluntary', default_amount: 0, can_be_withdrawn: true, is_active: true },
+      ];
+      const mockUpsertSelect = vi.fn().mockResolvedValue({ data: savedData, error: null });
+      const mockUpsert = vi.fn().mockReturnValue({ select: mockUpsertSelect });
+
+      (supabase.from as any).mockImplementation((table: string) => {
+        if (table === 'deposit_types') {
+          return {
+            select: mockSelectExisting,
+            upsert: mockUpsert,
+          };
+        }
+        return {};
+      });
+
+      const payload: any[] = [
+        {
+          id: 'ignored-id',
+          code: ' sw ',
+          name: ' Simpanan Wajib Baru ',
+          frequency_type: 'MONTHLY',
+          default_amount: 100000,
+          can_be_withdrawn: false,
+          is_active: true,
+          effective_amount: 250000,
+          rate_source: 'tier',
+        },
+        {
+          code: ' sukarela ',
+          name: 'Simpanan Sukarela',
+          frequency_type: 'voluntary',
+          default_amount: 0,
+          can_be_withdrawn: true,
+          is_active: true,
+        },
+      ];
+
+      const result = await upsertDepositTypes(payload);
+
+      expect(mockSelectExisting).toHaveBeenCalledWith('code');
+      expect(mockUpsert).toHaveBeenCalledWith(
+        [
+          {
+            code: 'SW',
+            name: 'Simpanan Wajib Baru',
+            frequency_type: 'monthly',
+            default_amount: 100000,
+            can_be_withdrawn: false,
+            is_active: true,
+          },
+          {
+            code: 'SUKARELA',
+            name: 'Simpanan Sukarela',
+            frequency_type: 'voluntary',
+            default_amount: 0,
+            can_be_withdrawn: true,
+            is_active: true,
+          },
+        ],
+        { onConflict: 'code' }
+      );
+      expect(clearSpy).toHaveBeenCalledTimes(1);
+      expect(result).toEqual({
+        total: 2,
+        created: 1,
+        updated: 1,
+        rows: savedData,
+        data: savedData,
+      });
+    });
+
+    it('harus mengembalikan ringkasan nol tanpa memanggil Supabase jika input kosong', async () => {
+      const result = await upsertDepositTypes([]);
+      expect(result).toEqual({ total: 0, created: 0, updated: 0, rows: [], data: [] });
+      expect(supabase.from).not.toHaveBeenCalled();
+    });
+
+    it('harus menolak baris dengan code kosong dan melempar error jika upsert gagal', async () => {
+      await expect(
+        upsertDepositTypes([
+          { code: '   ', name: 'Kosong', frequency_type: 'monthly', default_amount: 0, can_be_withdrawn: false, is_active: true },
+        ])
+      ).rejects.toThrow('Kode jenis simpanan tidak boleh kosong');
+
+      (supabase.from as any).mockImplementation((table: string) => {
+        if (table === 'deposit_types') {
+          return {
+            select: vi.fn().mockResolvedValue({ data: [], error: null }),
+            upsert: vi.fn().mockReturnValue({
+              select: vi.fn().mockResolvedValue({ data: null, error: { message: 'duplicate violation' } }),
+            }),
+          };
+        }
+        return {};
+      });
+
+      await expect(
+        upsertDepositTypes([
+          { code: 'baru', name: 'Simpanan Baru', frequency_type: 'monthly', default_amount: 10000, can_be_withdrawn: true, is_active: true },
+        ])
+      ).rejects.toThrow('Failed to upsert deposit types: duplicate violation');
     });
   });
 

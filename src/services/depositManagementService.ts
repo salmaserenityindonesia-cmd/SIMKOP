@@ -39,6 +39,14 @@ export interface DepositType {
   rate_source?: 'tier' | 'master';
 }
 
+export interface BatchUpsertResult<T = any> {
+  total: number;
+  created: number;
+  updated: number;
+  rows: T[];
+  data: T[];
+}
+
 export interface MemberDeposit {
   id: string;
   member_id: string;
@@ -144,6 +152,98 @@ export async function deleteDepositType(id: string): Promise<void> {
   if (error) {
     throw new Error(`Failed to delete deposit type: ${error.message}`);
   }
+}
+
+/**
+ * Menyimpan atau memperbarui master jenis simpanan secara idempoten berdasarkan `code`
+ * tanpa memutus relasi `id` pada tabel transaksi atau rekening anggota.
+ */
+export async function upsertDepositTypes(
+  rows: Omit<DepositType, 'id'>[]
+): Promise<BatchUpsertResult<DepositType>> {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return {
+      total: 0,
+      created: 0,
+      updated: 0,
+      rows: [],
+      data: [],
+    };
+  }
+
+  const dedupedByCode = new Map<string, Omit<DepositType, 'id'>>();
+  for (const row of rows) {
+    const {
+      id: _id,
+      effective_amount: _ea,
+      rate_source: _rs,
+      ...rest
+    } = row as any;
+    const normalizedCode = String(row.code ?? '').trim().toUpperCase();
+    if (!normalizedCode) {
+      throw new Error('Kode jenis simpanan tidak boleh kosong.');
+    }
+
+    dedupedByCode.set(normalizedCode, {
+      ...rest,
+      code: normalizedCode,
+      name: typeof row.name === 'string' ? row.name.trim() : row.name,
+      frequency_type:
+        typeof row.frequency_type === 'string'
+          ? row.frequency_type.trim().toLowerCase()
+          : row.frequency_type,
+      default_amount: Number.isFinite(Number(row.default_amount))
+        ? Number(row.default_amount)
+        : 0,
+      can_be_withdrawn: Boolean(row.can_be_withdrawn),
+      is_active: row.is_active === undefined ? true : Boolean(row.is_active),
+    });
+  }
+
+  const normalizedRows = Array.from(dedupedByCode.values());
+
+  const { data: existingRows, error: existingError } = await supabase
+    .from('deposit_types')
+    .select('code');
+  if (existingError) {
+    throw new Error(`Failed to fetch existing deposit types: ${existingError.message}`);
+  }
+
+  const existingCodes = new Set(
+    (existingRows || [])
+      .map((item: any) => String(item?.code ?? '').trim().toUpperCase())
+      .filter(Boolean)
+  );
+
+  let created = 0;
+  let updated = 0;
+  for (const row of normalizedRows) {
+    if (existingCodes.has(row.code)) {
+      updated += 1;
+    } else {
+      created += 1;
+    }
+  }
+
+  const { data, error } = await supabase
+    .from('deposit_types')
+    .upsert(normalizedRows, { onConflict: 'code' })
+    .select();
+
+  if (error) {
+    throw new Error(`Failed to upsert deposit types: ${error.message}`);
+  }
+
+  clearTierCache();
+
+  const savedRows = (data || []) as DepositType[];
+  return {
+    total: normalizedRows.length,
+    created,
+    updated,
+    rows: savedRows,
+    data: savedRows,
+  };
 }
 
 export async function getMemberDeposits(memberId: string): Promise<MemberDeposit[]> {
