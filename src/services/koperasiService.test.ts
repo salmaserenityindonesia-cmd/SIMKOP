@@ -4,6 +4,8 @@ import {
   fetchAllAnggotaPaged,
   getAnggota,
   getDepositTypes,
+  upsertDepositTypes,
+  upsertLoanTypes,
   getCommitmentStats,
   catatRestockFaktur,
   MemberImportInput,
@@ -1253,6 +1255,219 @@ describe('koperasiService - Chunked Import & Paged Fetching', () => {
       const stats = await getCommitmentStats(11, 2026);
 
       expect(stats.loan).toEqual({ lunas: 0, belum_lunas: 0, active_loans: 2 });
+    });
+  });
+
+  describe('upsertLoanTypes', () => {
+    it('mere-export upsertDepositTypes dari koperasiService untuk konsumen halaman admin', () => {
+      expect(typeof upsertDepositTypes).toBe('function');
+    });
+
+    it('menormalkan code, memanggil upsert dengan onConflict: code, dan menghitung created/updated', async () => {
+      const mockSelectExisting = vi.fn().mockResolvedValue({
+        data: [{ code: 'REGULER' }],
+        error: null,
+      });
+      const savedRows = [
+        {
+          id: 'lt-1',
+          code: 'REGULER',
+          name: 'Pinjaman Reguler Updated',
+          max_duration_months: 18,
+          financing_scheme: 'CASH_ZERO_INTEREST',
+          default_markup_percent: 0,
+          interest_rate: 0,
+          is_active: true,
+        },
+        {
+          id: 'lt-2',
+          code: 'PEMBIAYAAN_BARANG',
+          name: 'Pembiayaan Barang',
+          max_duration_months: 24,
+          financing_scheme: 'GOODS_MARKUP',
+          default_markup_percent: 10,
+          interest_rate: 0,
+          is_active: true,
+        },
+      ];
+      const mockUpsertSelect = vi.fn().mockResolvedValue({ data: savedRows, error: null });
+      const mockUpsert = vi.fn().mockReturnValue({ select: mockUpsertSelect });
+
+      (supabase.from as any).mockImplementation((table: string) => {
+        if (table === 'loan_types') {
+          return {
+            select: mockSelectExisting,
+            upsert: mockUpsert,
+          };
+        }
+        return {};
+      });
+
+      const payload: any[] = [
+        {
+          id: 'ignored-id',
+          code: ' reguler ',
+          name: ' Pinjaman Reguler Updated ',
+          max_duration_months: 18,
+          financing_scheme: 'cash_zero_interest',
+          default_markup_percent: 0,
+          interest_rate: 0,
+          is_active: true,
+        },
+        {
+          code: 'pembiayaan_barang',
+          name: 'Pembiayaan Barang',
+          max_duration_months: 24,
+          financing_scheme: 'GOODS_MARKUP',
+          default_markup_percent: 10,
+          interest_rate: 0,
+          is_active: true,
+        },
+      ];
+
+      const result = await upsertLoanTypes(payload);
+
+      expect(mockSelectExisting).toHaveBeenCalledWith('code');
+      expect(mockUpsert).toHaveBeenCalledWith(
+        [
+          {
+            code: 'REGULER',
+            name: 'Pinjaman Reguler Updated',
+            max_duration_months: 18,
+            financing_scheme: 'CASH_ZERO_INTEREST',
+            default_markup_percent: 0,
+            interest_rate: 0,
+            is_active: true,
+          },
+          {
+            code: 'PEMBIAYAAN_BARANG',
+            name: 'Pembiayaan Barang',
+            max_duration_months: 24,
+            financing_scheme: 'GOODS_MARKUP',
+            default_markup_percent: 10,
+            interest_rate: 0,
+            is_active: true,
+          },
+        ],
+        { onConflict: 'code' }
+      );
+      expect(result).toEqual({
+        total: 2,
+        created: 1,
+        updated: 1,
+        rows: savedRows,
+        data: savedRows,
+      });
+    });
+
+    it('melakukan fallback ke skema kolom legacy jika kolom financing_scheme/default_markup_percent/interest_rate belum ada di DB', async () => {
+      const mockSelectExisting = vi.fn().mockResolvedValue({
+        data: [{ code: 'REGULER' }],
+        error: null,
+      });
+      const legacySaved = [
+        {
+          id: 'lt-1',
+          code: 'REGULER',
+          name: 'Pinjaman Reguler Legacy',
+          max_duration_months: 12,
+          is_active: true,
+        },
+      ];
+
+      const mockUpsert = vi
+        .fn()
+        .mockReturnValueOnce({
+          select: vi.fn().mockResolvedValue({
+            data: null,
+            error: {
+              code: 'PGRST204',
+              message: "Could not find the 'financing_scheme' column of 'loan_types' in the schema cache",
+            },
+          }),
+        })
+        .mockReturnValueOnce({
+          select: vi.fn().mockResolvedValue({
+            data: legacySaved,
+            error: null,
+          }),
+        });
+
+      (supabase.from as any).mockImplementation((table: string) => {
+        if (table === 'loan_types') {
+          return {
+            select: mockSelectExisting,
+            upsert: mockUpsert,
+          };
+        }
+        return {};
+      });
+
+      const result = await upsertLoanTypes([
+        {
+          code: 'reguler',
+          name: 'Pinjaman Reguler Legacy',
+          max_duration_months: 12,
+          financing_scheme: 'CASH_ZERO_INTEREST',
+          default_markup_percent: 0,
+          interest_rate: 0,
+          is_active: true,
+        },
+      ]);
+
+      expect(mockUpsert).toHaveBeenCalledTimes(2);
+      expect(mockUpsert).toHaveBeenNthCalledWith(
+        2,
+        [
+          {
+            code: 'REGULER',
+            name: 'Pinjaman Reguler Legacy',
+            max_duration_months: 12,
+            is_active: true,
+          },
+        ],
+        { onConflict: 'code' }
+      );
+      expect(result).toEqual({
+        total: 1,
+        created: 0,
+        updated: 1,
+        rows: legacySaved,
+        data: legacySaved,
+      });
+    });
+
+    it('mengembalikan ringkasan nol jika input kosong dan menolak code kosong atau error DB non-legacy', async () => {
+      const emptyRes = await upsertLoanTypes([]);
+      expect(emptyRes).toEqual({ total: 0, created: 0, updated: 0, rows: [], data: [] });
+      expect(supabase.from).not.toHaveBeenCalled();
+
+      await expect(
+        upsertLoanTypes([
+          { code: '  ', name: 'Tanpa Kode', max_duration_months: 6, is_active: true },
+        ])
+      ).rejects.toThrow('Kode jenis pinjaman tidak boleh kosong');
+
+      (supabase.from as any).mockImplementation((table: string) => {
+        if (table === 'loan_types') {
+          return {
+            select: vi.fn().mockResolvedValue({ data: [], error: null }),
+            upsert: vi.fn().mockReturnValue({
+              select: vi.fn().mockResolvedValue({
+                data: null,
+                error: { code: '23502', message: 'null value in column "name"' },
+              }),
+            }),
+          };
+        }
+        return {};
+      });
+
+      await expect(
+        upsertLoanTypes([
+          { code: 'DARURAT', name: 'Pinjaman Darurat', max_duration_months: 6, is_active: true },
+        ])
+      ).rejects.toThrow('Failed to upsert loan types: null value in column "name"');
     });
   });
 });

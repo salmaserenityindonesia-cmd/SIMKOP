@@ -13,6 +13,7 @@ import {
   incrementCompactRegister,
   isUniqueConstraintError,
 } from '../utils/receiptGenerator';
+import type { BatchUpsertResult } from './depositManagementService';
 
 // ==========================================
 // Domain Re-exports (Backward-Compatibility Facade)
@@ -727,15 +728,20 @@ function isMissingLoanTypeColumnError(error: any): boolean {
   );
 }
 
+function stripLegacyLoanTypeColumns<T extends Record<string, any>>(payload: T) {
+  const {
+    financing_scheme: _fs,
+    default_markup_percent: _dmp,
+    interest_rate: _ir,
+    ...legacyPayload
+  } = payload;
+  return legacyPayload;
+}
+
 export async function addLoanType(loanType: Omit<LoanType, 'id'>): Promise<LoanType> {
   const { data, error } = await supabase.from('loan_types').insert([loanType]).select().single();
   if (error && isMissingLoanTypeColumnError(error)) {
-    const {
-      financing_scheme: _fs,
-      default_markup_percent: _dmp,
-      interest_rate: _ir,
-      ...legacyPayload
-    } = loanType as any;
+    const legacyPayload = stripLegacyLoanTypeColumns(loanType as any);
     const retry = await supabase.from('loan_types').insert([legacyPayload]).select().single();
     if (!retry.error) {
       return retry.data as LoanType;
@@ -751,12 +757,7 @@ export async function addLoanType(loanType: Omit<LoanType, 'id'>): Promise<LoanT
 export async function updateLoanType(id: string, updates: Partial<Omit<LoanType, 'id'>>): Promise<LoanType> {
   const { data, error } = await supabase.from('loan_types').update(updates).eq('id', id).select().single();
   if (error && isMissingLoanTypeColumnError(error)) {
-    const {
-      financing_scheme: _fs,
-      default_markup_percent: _dmp,
-      interest_rate: _ir,
-      ...legacyUpdates
-    } = updates as any;
+    const legacyUpdates = stripLegacyLoanTypeColumns(updates as any);
     const retry = await supabase.from('loan_types').update(legacyUpdates).eq('id', id).select().single();
     if (!retry.error) {
       return retry.data as LoanType;
@@ -774,6 +775,120 @@ export async function deleteLoanType(id: string): Promise<void> {
   if (error) {
     throw new Error(`Failed to delete loan type: ${error.message}`);
   }
+}
+
+/**
+ * Menyimpan atau memperbarui master jenis pinjaman secara idempoten berdasarkan `code`
+ * dengan fallback otomatis ke skema tabel `loan_types` versi lama jika kolom opsional belum tersedia.
+ */
+export async function upsertLoanTypes(
+  rows: Omit<LoanType, 'id'>[]
+): Promise<BatchUpsertResult<LoanType>> {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return {
+      total: 0,
+      created: 0,
+      updated: 0,
+      rows: [],
+      data: [],
+    };
+  }
+
+  const dedupedByCode = new Map<string, Omit<LoanType, 'id'>>();
+  for (const row of rows) {
+    const { id: _id, ...rest } = row as any;
+    const normalizedCode = String(row.code ?? '').trim().toUpperCase();
+    if (!normalizedCode) {
+      throw new Error('Kode jenis pinjaman tidak boleh kosong.');
+    }
+
+    const normalizedRow: Omit<LoanType, 'id'> = {
+      ...rest,
+      code: normalizedCode,
+      name: typeof row.name === 'string' ? row.name.trim() : row.name,
+      max_duration_months: Number.isFinite(Number(row.max_duration_months))
+        ? Number(row.max_duration_months)
+        : 0,
+      is_active: row.is_active === undefined ? true : Boolean(row.is_active),
+    };
+
+    if (row.financing_scheme !== undefined) {
+      normalizedRow.financing_scheme = String(row.financing_scheme)
+        .trim()
+        .toUpperCase() as FinancingScheme;
+    }
+    if (row.default_markup_percent !== undefined) {
+      normalizedRow.default_markup_percent = Number(row.default_markup_percent);
+    }
+    if (row.interest_rate !== undefined) {
+      normalizedRow.interest_rate = Number(row.interest_rate);
+    }
+
+    dedupedByCode.set(normalizedCode, normalizedRow);
+  }
+
+  const normalizedRows = Array.from(dedupedByCode.values());
+
+  const { data: existingRows, error: existingError } = await supabase
+    .from('loan_types')
+    .select('code');
+  if (existingError) {
+    throw new Error(`Failed to fetch existing loan types: ${existingError.message}`);
+  }
+
+  const existingCodes = new Set(
+    (existingRows || [])
+      .map((item: any) => String(item?.code ?? '').trim().toUpperCase())
+      .filter(Boolean)
+  );
+
+  let created = 0;
+  let updated = 0;
+  for (const row of normalizedRows) {
+    if (existingCodes.has(row.code)) {
+      updated += 1;
+    } else {
+      created += 1;
+    }
+  }
+
+  const { data, error } = await supabase
+    .from('loan_types')
+    .upsert(normalizedRows, { onConflict: 'code' })
+    .select();
+
+  if (error && isMissingLoanTypeColumnError(error)) {
+    const legacyRows = normalizedRows.map((row) => stripLegacyLoanTypeColumns(row as any));
+    const retry = await supabase
+      .from('loan_types')
+      .upsert(legacyRows, { onConflict: 'code' })
+      .select();
+
+    if (!retry.error) {
+      const savedRetryRows = (retry.data || []) as LoanType[];
+      return {
+        total: normalizedRows.length,
+        created,
+        updated,
+        rows: savedRetryRows,
+        data: savedRetryRows,
+      };
+    }
+    throw new Error(`Failed to upsert loan types: ${retry.error.message}`);
+  }
+
+  if (error) {
+    throw new Error(`Failed to upsert loan types: ${error.message}`);
+  }
+
+  const savedRows = (data || []) as LoanType[];
+  return {
+    total: normalizedRows.length,
+    created,
+    updated,
+    rows: savedRows,
+    data: savedRows,
+  };
 }
 
 export async function getLoans(memberId: string): Promise<Loan[]> {
