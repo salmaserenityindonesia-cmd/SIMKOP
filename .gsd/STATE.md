@@ -1,5 +1,5 @@
 ## Current Position
-- **Phase**: 100 (completed)
+- **Phase**: 101 (completed)
 - **Task**: All tasks complete
 - **Status**: Verified
 
@@ -17,5 +17,5 @@ Phase 100 (*Penyelarasan Tampilan Pasangan Ayat Jurnal (Debet & Kredit) pada Mod
 - **Verifikasi Independen (`.gsd/phases/100/VERIFICATION.md`)**: `PASS` (`8/8` must-haves; 7 berkas Vitest `202/202` passed, `npx tsc --noEmit` exit code 0, `npm run build` exit code 0).
 
 ## Next Steps
-1. Uji visual singkat di browser pada `/admin/laporan-keuangan`, `/admin/pinjaman/:id` (atau `/admin/approval`), dan `/admin/setoran` sesuai daftar human verification di `.gsd/phases/100/VERIFICATION.md`.
-2. Lanjutkan ke kebutuhan fitur berikutnya.
+1. Uji visual singkat di browser pada `/admin/master-simpan-pinjam` (ekspor & impor ulang pada tab Jenis Simpanan dan Jenis Pinjaman).
+2. Jalankan `/verify 101` jika ingin audit verifikasi independen tambahan, atau lanjutkan ke fitur berikutnya.

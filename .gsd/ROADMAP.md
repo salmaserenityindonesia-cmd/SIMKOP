@@ -1800,6 +1800,24 @@ updated: 2026-10-30T20:50:00+07:00
 
 ---
 
+### Phase 101: Implementasi Fitur Eksport & Import Round-Trip Jenis Simpanan & Jenis Pinjaman di `/admin/master-simpan-pinjam`
+**Status:** ✅ Complete
+**Objective:** Menambahkan fitur **Eksport Template / Data** dan **Import Excel** yang bersifat *round-trip compatible* pada kedua bagian (**Jenis Simpanan** `public.deposit_types` dan **Jenis Pinjaman** `public.loan_types`) di `/admin/master-simpan-pinjam` (`src/pages/admin/ManajemenProdukSimpanPinjam.tsx` via `MasterSimpanPinjam.tsx`), menggunakan **Strict Header Guard** dan batch `upsert` berdasarkan kolom `code` tanpa merusak relasi data yang sudah berjalan.
+**Depends on:** Phase 100
+
+**Plans:**
+- [x] Plan 101.1: Wave 1 - Utilitas Ekspor & Parser Strict Header Round-Trip (`src/utils/depositTypeExcel.ts` & `src/utils/loanTypeExcel.ts` + unit tests)
+- [x] Plan 101.2: Wave 2 - Batch Upsert Services (`upsertDepositTypes` di `depositManagementService.ts` & `upsertLoanTypes` di `koperasiService.ts` + unit tests)
+- [x] Plan 101.3: Wave 3 - Integrasi UI, Tombol Eksport/Import, & Modal Pratinjau/Validasi di `ManajemenProdukSimpanPinjam.tsx` + verifikasi build & test
+
+**Deliverables:**
+- `src/utils/depositTypeExcel.ts` & `src/utils/depositTypeExcel.test.ts`
+- `src/utils/loanTypeExcel.ts` & `src/utils/loanTypeExcel.test.ts`
+- `upsertDepositTypes` (`src/services/depositManagementService.ts` + re-export `koperasiService.ts`) & `upsertLoanTypes` (`src/services/koperasiService.ts`)
+- Pembaruan `src/pages/admin/ManajemenProdukSimpanPinjam.tsx` (tombol Eksport Template / Data, Import Excel, & Modal Pratinjau/Validasi pada kedua tab)
+
+---
+
 ## Wave Execution Plan
 
 | Wave | Phases | Rationale |
