@@ -11,10 +11,14 @@ import {
 import type { LoanType } from '../services/koperasiService';
 
 async function workbookToBuffer(wb: ExcelJS.Workbook): Promise<ArrayBuffer> {
-  const raw = await wb.xlsx.writeBuffer();
-  return raw instanceof ArrayBuffer
-    ? raw
-    : (raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer);
+  const raw: unknown = await wb.xlsx.writeBuffer();
+  if (raw instanceof ArrayBuffer) {
+    return raw;
+  }
+  if (ArrayBuffer.isView(raw)) {
+    return raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer;
+  }
+  throw new Error('Unexpected buffer type from ExcelJS');
 }
 
 describe('loanTypeExcel', () => {

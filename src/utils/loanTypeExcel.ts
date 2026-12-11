@@ -114,11 +114,17 @@ async function readExcelInputToBuffer(
   throw new Error('Format input file Excel tidak didukung.');
 }
 
+interface ParseFieldResult<T> {
+  ok: boolean;
+  value?: T;
+  error?: string;
+}
+
 function parseStrictNumber(
   raw: unknown,
   options: { allowEmpty: boolean; defaultValue: number; min: number; integerOnly?: boolean }
-): { ok: true; value: number } | { ok: false; error: string } {
-  const checkConstraints = (num: number): { ok: true; value: number } | { ok: false; error: string } => {
+): ParseFieldResult<number> {
+  const checkConstraints = (num: number): ParseFieldResult<number> => {
     if (!Number.isFinite(num)) {
       return { ok: false, error: 'nilai bukan angka yang valid (NaN/Infinity)' };
     }
@@ -179,7 +185,7 @@ function parseStrictNumber(
 function parseFlexibleBoolean(
   raw: unknown,
   defaultValue: boolean
-): { ok: true; value: boolean } | { ok: false; error: string } {
+): ParseFieldResult<boolean> {
   if (raw === null || raw === undefined) {
     return { ok: true, value: defaultValue };
   }
@@ -469,9 +475,13 @@ export async function parseLoanTypesExcel(
 
     if (
       parsedMaxDuration.ok &&
+      parsedMaxDuration.value !== undefined &&
       parsedMarkup.ok &&
+      parsedMarkup.value !== undefined &&
       parsedInterest.ok &&
-      parsedActive.ok
+      parsedInterest.value !== undefined &&
+      parsedActive.ok &&
+      parsedActive.value !== undefined
     ) {
       rows.push({
         code,

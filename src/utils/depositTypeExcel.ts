@@ -115,10 +115,16 @@ async function readExcelInputToBuffer(
   throw new Error('Format input file Excel tidak didukung.');
 }
 
+interface ParseFieldResult<T> {
+  ok: boolean;
+  value?: T;
+  error?: string;
+}
+
 function parseNonNegativeAmount(
   raw: unknown,
   defaultValue: number
-): { ok: true; value: number } | { ok: false; error: string } {
+): ParseFieldResult<number> {
   if (raw === null || raw === undefined) {
     return { ok: true, value: defaultValue };
   }
@@ -176,7 +182,7 @@ function parseNonNegativeAmount(
 function parseFlexibleBoolean(
   raw: unknown,
   defaultValue: boolean
-): { ok: true; value: boolean } | { ok: false; error: string } {
+): ParseFieldResult<boolean> {
   if (raw === null || raw === undefined) {
     return { ok: true, value: defaultValue };
   }
@@ -432,7 +438,14 @@ export async function parseDepositTypesExcel(
       return;
     }
 
-    if (parsedAmount.ok && parsedWithdrawn.ok && parsedActive.ok) {
+    if (
+      parsedAmount.ok &&
+      parsedAmount.value !== undefined &&
+      parsedWithdrawn.ok &&
+      parsedWithdrawn.value !== undefined &&
+      parsedActive.ok &&
+      parsedActive.value !== undefined
+    ) {
       rows.push({
         code,
         name,
